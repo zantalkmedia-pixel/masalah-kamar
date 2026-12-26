@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kerusakan Kamar Hotel</title>
+<meta name="claude:search" content="Daftar periksa kerusakan kamar hotel untuk HP. Ketuk nomor kamar, tandai tiap item baik atau rusak, dan tulis catatan. Kamar rusak berwarna merah.">
+<style>
+:root{--bg:#f3f4f6;--card:#fff;--ink:#1c2233;--mute:#5d6578;--line:#cfd4df;--ok:#176b45;--bad:#b3261e;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#12151d;--card:#1d222e;--ink:#eceef4;--mute:#a3abbd;--line:#363d4e;--ok:#2f8f63;--bad:#d0473f;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#12151d;--card:#1d222e;--ink:#eceef4;--mute:#a3abbd;--line:#363d4e;--ok:#2f8f63;--bad:#d0473f;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif}
+main{max-width:32rem;margin:auto;padding:1rem}
+h1{font-size:1.25rem;margin:0 0 .25rem}
+h2{font-size:1rem;margin:1.2rem 0 .5rem}
+p{color:var(--mute);margin:.25rem 0 .75rem}
+button,input,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.6rem}
+input,textarea{width:100%}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:.4rem}
+.grid button{font-weight:700;padding:.75rem 0}
+.rusak{background:var(--bad)!important;border-color:var(--bad)!important;color:#fff!important}
+.baik{background:var(--ok)!important;border-color:var(--ok)!important;color:#fff!important}
+.item{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;padding:.6rem 0;border-bottom:1px solid var(--line)}
+.item span{flex:1;min-width:8rem}
+[hidden]{display:none!important}
+.bagian{background:var(--ink);color:var(--bg);padding:.6rem .75rem;border-radius:8px}
+</style>
+</head>
+<body>
+<main>
+<section id="beranda">
+<h1>Kerusakan kamar</h1>
+<p id="ringkas" role="status"></p>
+<p id="info" role="status">Memuat…</p>
+<input id="cari" inputmode="numeric" placeholder="Cari nomor kamar" aria-label="Cari nomor kamar">
+<button id="bagikan" type="button" style="width:100%;margin-top:.5rem;font-weight:700">Bagikan kerusakan</button>
+<div id="hasil" hidden>
+<textarea id="teks" rows="7" readonly aria-label="Daftar kerusakan" style="margin:.5rem 0"></textarea>
+<button id="salin" type="button">Salin teks</button>
+<a id="wa" target="_blank" rel="noopener" style="color:var(--ink);margin-left:.75rem">Kirim lewat WhatsApp</a>
+<p id="status" role="status"></p>
+</div>
+<button id="pdf" type="button" style="width:100%;margin-top:.5rem;font-weight:700">Unduh laporan PDF</button>
+<div id="lantai"></div>
+</section>
+<section id="kamar" hidden>
+<button id="kembali" type="button">Kembali ke daftar</button>
+<h1 id="judul" style="margin-top:.75rem"></h1>
+<p>Tekan Baik atau Rusak. Tersimpan otomatis.</p>
+<div id="periksa"></div>
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),KEY='kerusakan-kamar';
+const buat=(t,teks,k)=>{const e=document.createElement(t);if(teks)e.textContent=teks;if(k)e.className=k;return e};
+const LANTAI=[[1,100,125],[2,200,225],[3,300,316]];
+const ITEM={'Kamar tidur':['Pintu utama','Sistem kunci pintu','Keytag','AC','Remote AC','TV','Remote TV','Telepon','Saklar dan colokan','Bed','Wallpaper','Headboard','Cat dinding','Cat plafon','Cermin','Gantungan hanger','Tempat tisu','Asbak'],'Kamar mandi':['Pintu dan kusen','Gagang pintu','Lantai','Dinding','Rak hanger','Exhaust','Wastafel','Keran wastafel','Keran T wastafel','Selang fleksibel wastafel','Kloset','Keran T kloset','Fleksibel kloset','Selang dan bidet','Stand jet shower','Shower','Keran panas dingin']};
+let data={};
+try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&typeof s==='object')data=s}catch(e){}
+let db=null,dl=null,pemilik=false,siap=false,antre=Promise.resolve();
+const tunda={};
+const info=t=>$('info').textContent=t;
+function simpan(no){
+  try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){}
+  if(!db||!no)return;
+  clearTimeout(tunda[no]);info('Menyimpan…');
+  tunda[no]=setTimeout(()=>{antre=antre.then(()=>db.doc('kamar/'+no).set({items:data[no]})).then(()=>info('Tersimpan online.'),()=>info('Gagal menyimpan online. Cek internet, lalu ubah lagi.'))},600);
+}
+const jumlahRusak=no=>Object.values(ITEM).flat().filter(n=>data[no]&&data[no][n]&&data[no][n].s==='rusak').length;
+function beranda(){
+  $('lantai').textContent='';let total=0,rusak=0;
+  for(const [l,a,b] of LANTAI){
+    const grid=buat('div','','grid');
+    for(let no=a;no<=b;no++){
+      if(no%100===13)continue;
+      total++;const n=jumlahRusak(no);if(n)rusak++;
+      if(!String(no).includes($('cari').value.trim())||(!pemilik&&!n))continue;
+      const t=buat('button',String(no),n?'rusak':'');t.type='button';
+      t.setAttribute('aria-label','Kamar '+no+(n?', '+n+' rusak':''));
+      t.onclick=()=>{if(siap)buka(no)};grid.append(t);
+    }
+    if(grid.children.length)$('lantai').append(buat('h2','Lantai '+l),grid);
+  }
+  $('ringkas').textContent=rusak+' dari '+total+' kamar ada kerusakan.';
+  $('bagikan').hidden=!pemilik;
+  if(!pemilik){$('lantai').textContent='';const p=buat('p',daftarRusak()||'Belum ada kerusakan yang tercatat.');p.style.cssText='white-space:pre-line;color:var(--ink)';$('lantai').append(p)}
+  $('cari').hidden=!pemilik;
+}
+function buka(no){
+  $('beranda').hidden=true;$('kamar').hidden=false;$('judul').textContent='Kamar '+no;
+  $('periksa').textContent='';
+  for(const [bagian,daftar] of Object.entries(ITEM)){
+    $('periksa').append(buat('h2',bagian,'bagian'));
+    for(const nama of daftar){
+      const baris=buat('div','','item'),baik=buat('button','Baik'),rusak=buat('button','Rusak'),cat=buat('textarea');
+      cat.placeholder='Catatan kerusakan';cat.rows=2;cat.setAttribute('aria-label','Catatan '+nama);
+      baik.type=rusak.type='button';
+      const isi=()=>(data[no]&&data[no][nama])||{s:'',c:''};
+      const gambar=()=>{const v=isi();baik.className=v.s==='baik'?'baik':'';rusak.className=v.s==='rusak'?'rusak':'';baik.setAttribute('aria-pressed',v.s==='baik');rusak.setAttribute('aria-pressed',v.s==='rusak');cat.hidden=v.s!=='rusak';cat.value=v.c};
+      const ubah=p=>{data[no]=data[no]||{};data[no][nama]={...isi(),...p};simpan(no)};
+      baik.onclick=()=>{ubah({s:'baik'});gambar()};
+      rusak.onclick=()=>{ubah({s:'rusak'});gambar()};
+      cat.oninput=()=>ubah({c:cat.value});
+      gambar();baris.append(buat('span',nama),baik,rusak,cat);$('periksa').append(baris);
+    }
+  }
+  scrollTo(0,0);
+}
+$('kembali').onclick=()=>{$('kamar').hidden=true;$('beranda').hidden=false;$('hasil').hidden=true;beranda()};
+$('cari').oninput=beranda;
+function daftarRusak(){
+  return Object.keys(data).sort((a,b)=>a-b).map(no=>{
+    const item=Object.values(ITEM).flat().filter(n=>data[no][n]&&data[no][n].s==='rusak').map(n=>{const c=(data[no][n].c||'').trim().replace(/\s+/g,' ');return c?n+' ('+c+')':n});
+    return item.length?'Kamar '+no+': '+item.join(', '):'';
+  }).filter(Boolean).join('\n');
+}
+$('bagikan').onclick=()=>{
+  const t=daftarRusak();
+  $('hasil').hidden=false;$('teks').value=t||'Belum ada kamar yang rusak.';
+  $('salin').hidden=$('wa').hidden=!t;$('status').textContent='';
+  $('wa').href='https://wa.me/?text='+encodeURIComponent(t);
+};
+$('salin').onclick=async()=>{
+  try{await navigator.clipboard.writeText($('teks').value);$('status').textContent='Teks tersalin.'}
+  catch(e){$('teks').select();$('status').textContent='Tekan lama teks yang terpilih, lalu pilih Salin.'}
+};
+$('pdf').onclick=async()=>{
+  if(!window.jspdf){info('PDF belum siap. Cek internet lalu muat ulang.');return}
+  const doc=new window.jspdf.jsPDF();let y=20;
+  doc.setFontSize(16);doc.text('Laporan Kerusakan Kamar',15,y);
+  doc.setFontSize(11);y+=8;doc.text('Tanggal: '+new Date().toLocaleDateString('id-ID'),15,y);y+=10;
+  for(const baris of (daftarRusak()||'Belum ada kerusakan.').split('\n'))
+    for(const l of doc.splitTextToSize(baris,180)){if(y>280){doc.addPage();y=20}doc.text(l,15,y);y+=6}
+  if(dl){try{await dl.save({filename:'laporan-kerusakan-kamar.pdf',data:doc.output('blob')})}catch(e){info('PDF tidak jadi diunduh.')}}else doc.save('laporan-kerusakan-kamar.pdf');
+};
+beranda();
+(async()=>{
+  const c=window.claude;
+  if(c){dl=await c.use('downloads');db=await c.use('db');const u=await c.use('user');pemilik=db?!!(u&&await u.canEdit()):true}
+  else pemilik=true;
+  if(!db){pemilik=true;siap=true;info('Catatan tersimpan di HP ini.');beranda();return}
+  const lokal=data;data={};let pertama=true;
+  db.collection('kamar').onSnapshot(q=>{
+    if(pertama&&q.metadata&&q.metadata.fromCache)return;
+    const baru={};q.docs.forEach(d=>{baru[d.id]=JSON.parse(JSON.stringify(d.data().items||{}))});
+    if(!$('kamar').hidden)return;
+    data=baru;
+    if(pertama){pertama=false;siap=true;info('Tersambung online.');
+      if(pemilik&&!q.docs.length){data=lokal;Object.keys(lokal).forEach(simpan)}}
+    beranda();
+  },()=>info('Data online tidak bisa dimuat. Muat ulang halaman.'));
+})();
+</script>
+</body>
+</html>
